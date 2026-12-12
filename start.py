@@ -6,7 +6,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-RENDER_BASE_URL = "https://your-service-name.onrender.com"
+RENDER_BASE_URL = "https://codexbd-facetracker.onrender.com"
 BOT_TOKEN = ""
 CHAT_ID = ""
 ACTIVE_URL = ""
