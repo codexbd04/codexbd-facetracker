@@ -157,10 +157,10 @@ def stop_session(reason="STOPPED"):
         send_tg_message(
             BOT_TOKEN,
             CHAT_ID,
-            f"[TOOL_STOPPED]\nSID    : {old_sid or 'NONE'}\nREASON : {reason}"
+            f"[TOOL_STOPPED]\nSID    : {old_sid or 'ALL'}\nREASON : {reason}"
         )
     ACTIVE_SID = ""
-    print(f"{C_AMBER}[STOPPED] টুলস স্টপ/বন্ধ করা হয়েছে। আগের লিংকটি আর কাজ করবে না।{C_RESET}")
+    print(f"{C_AMBER}[STOPPED] Session stopped ({reason}). Previous link is now inactive.{C_RESET}")
 
 
 def handle_incoming_message(text):
@@ -175,7 +175,7 @@ def handle_incoming_message(text):
         for ln in text.splitlines():
             if "SID" in ln and ":" in ln:
                 sid_val = ln.split(":", 1)[1].strip()
-        termux_log(f"{C_AMBER}[BROWSER CLOSED] ইউজার ব্রাউজার কেটে দিয়েছে (SID: {sid_val or 'N/A'}){C_RESET}")
+        termux_log(f"{C_AMBER}[BROWSER CLOSED] User closed browser (SID: {sid_val or 'N/A'}){C_RESET}")
         return
 
     if "Face Sig" in text or "Eye Print" in text or "Subject" in text:
@@ -184,7 +184,7 @@ def handle_incoming_message(text):
             clean = ln.strip()
             if clean and not clean.startswith("FACE & EYE TRACKER") and not clean.lower().startswith("dev"):
                 summary.append(clean)
-        termux_log(f"{C_MINT}[TELEGRAM DATA] ডেটা টেলিগ্রামে যাচ্ছে -> {' | '.join(summary)}{C_RESET}")
+        termux_log(f"{C_MINT}[TELEGRAM DATA] Data sent to Telegram -> {' | '.join(summary)}{C_RESET}")
     else:
         termux_log(f"{C_CYAN}[TELEGRAM] {text.replace(chr(10), ' | ')}{C_RESET}")
 
@@ -240,6 +240,7 @@ def custom_shell():
         except (KeyboardInterrupt, EOFError):
             stop_session("INTERRUPTED")
             POLL_RUNNING = False
+            print(f"\n{C_CYAN}[EXIT] Leaving CodeEx BD Shell. Link disabled.{C_RESET}")
             break
 
         if not line:
@@ -275,7 +276,7 @@ def custom_shell():
         elif cmd == "exit":
             stop_session("EXITED TOOL")
             POLL_RUNNING = False
-            print(f"{C_CYAN}[EXIT] Leaving CodeEx BD Shell. Old link disabled.{C_RESET}")
+            print(f"{C_CYAN}[EXIT] Leaving CodeEx BD Shell. Link disabled.{C_RESET}")
             break
         else:
             print(f"{C_AMBER}[?] Unknown command: {line}{C_RESET}")
