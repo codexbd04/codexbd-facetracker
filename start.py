@@ -13,7 +13,7 @@ BOT_TOKEN = ""
 CHAT_ID = ""
 ACTIVE_URL = ""
 ACTIVE_SID = ""
-REVOKED_SIDS = set()
+TOOL_STOPPED = False
 LAST_UPDATE_ID = 0
 POLL_RUNNING = True
 PRINT_LOCK = threading.Lock()
@@ -27,9 +27,9 @@ C_BOLD = "\033[1m"
 C_RESET = "\033[0m"
 
 
-def termux_print(line_text):
+def termux_log(msg):
     with PRINT_LOCK:
-        sys.stdout.write(f"\r\033[2K{line_text}\n{C_BOLD}{C_CYAN}codexbd-shell> {C_RESET}")
+        sys.stdout.write(f"\r\033[2K{msg}\n{C_BOLD}{C_CYAN}codexbd-shell> {C_RESET}")
         sys.stdout.flush()
 
 
@@ -125,7 +125,8 @@ def new_sid():
 
 
 def build_render_url(token, chat_id):
-    global ACTIVE_SID
+    global ACTIVE_SID, TOOL_STOPPED
+    TOOL_STOPPED = False
     if not ACTIVE_SID:
         ACTIVE_SID = new_sid()
     base = RENDER_BASE_URL.strip().rstrip("/")
@@ -147,46 +148,45 @@ def generate_link():
     print(f"{C_BOLD}{C_MINT}[RENDER URL] {ACTIVE_URL}{C_RESET}")
 
 
-def clear_session():
-    global ACTIVE_SID, ACTIVE_URL
+def stop_session(reason="STOPPED"):
+    global ACTIVE_SID, ACTIVE_URL, TOOL_STOPPED
     old_sid = ACTIVE_SID
-    if old_sid:
-        REVOKED_SIDS.add(old_sid)
-    ACTIVE_SID = new_sid()
+    TOOL_STOPPED = True
     ACTIVE_URL = ""
-    send_tg_message(
-        BOT_TOKEN,
-        CHAT_ID,
-        f"[SESSION_REVOKED]\nRevoked SID : {old_sid or 'ALL'}\nNew SID     : {ACTIVE_SID}"
-    )
-    print(f"{C_AMBER}[SESSION CLEAR] পুরোনো সেশন ({old_sid or 'NONE'}) ক্লিয়ার করা হয়েছে। আগের লিংক আর কাজ করবে না।{C_RESET}")
-    print(f"{C_CYAN}[NEW SID] {ACTIVE_SID} -> নতুন লিংক পেতে 'link' লিখুন।{C_RESET}")
+    if BOT_TOKEN and CHAT_ID:
+        send_tg_message(
+            BOT_TOKEN,
+            CHAT_ID,
+            f"[TOOL_STOPPED]\nSID    : {old_sid or 'NONE'}\nREASON : {reason}"
+        )
+    ACTIVE_SID = ""
+    print(f"{C_AMBER}[STOPPED] টুলস স্টপ/বন্ধ করা হয়েছে। আগের লিংকটি আর কাজ করবে না।{C_RESET}")
 
 
-def handle_telegram_message(text):
+def handle_incoming_message(text):
     if not text:
         return
 
-    if "[SESSION_REVOKED]" in text:
+    if "[TOOL_STOPPED]" in text:
         return
 
-    if "[SITE_CLOSED]" in text:
+    if "[BROWSER_CLOSED]" in text:
         sid_val = ""
         for ln in text.splitlines():
             if "SID" in ln and ":" in ln:
                 sid_val = ln.split(":", 1)[1].strip()
-        termux_print(f"{C_AMBER}[SESSION CLEAR / CLOSED] ইউজার ব্রাউজার থেকে সাইট কেটে দিয়েছে (SID: {sid_val or ACTIVE_SID}){C_RESET}")
+        termux_log(f"{C_AMBER}[BROWSER CLOSED] ইউজার ব্রাউজার কেটে দিয়েছে (SID: {sid_val or 'N/A'}){C_RESET}")
         return
 
     if "Face Sig" in text or "Eye Print" in text or "Subject" in text:
-        parts = []
+        summary = []
         for ln in text.splitlines():
             clean = ln.strip()
             if clean and not clean.startswith("FACE & EYE TRACKER") and not clean.lower().startswith("dev"):
-                parts.append(clean)
-        termux_print(f"{C_MINT}[TELEGRAM DATA] {' | '.join(parts)}{C_RESET}")
+                summary.append(clean)
+        termux_log(f"{C_MINT}[TELEGRAM DATA] ডেটা টেলিগ্রামে যাচ্ছে -> {' | '.join(summary)}{C_RESET}")
     else:
-        termux_print(f"{C_CYAN}[TELEGRAM] {text.replace(chr(10), ' | ')}{C_RESET}")
+        termux_log(f"{C_CYAN}[TELEGRAM] {text.replace(chr(10), ' | ')}{C_RESET}")
 
 
 def tg_poller():
@@ -207,7 +207,7 @@ def tg_poller():
                         msg = upd.get("message") or upd.get("edited_message") or {}
                         txt = msg.get("text")
                         if txt:
-                            handle_telegram_message(txt)
+                            handle_incoming_message(txt)
             except Exception:
                 time.sleep(2)
         else:
@@ -232,14 +232,15 @@ def banner():
 def custom_shell():
     global BOT_TOKEN, CHAT_ID, ACTIVE_URL, ACTIVE_SID, POLL_RUNNING
     print(f"\n{C_CYAN}{C_BOLD}--- CODEEX BD SHELL ---{C_RESET}")
-    print(f"{C_DIM}cmds: link | clear | status | token | chatid | cls | exit{C_RESET}\n")
+    print(f"{C_DIM}cmds: link | stop | status | token | chatid | cls | exit{C_RESET}\n")
 
     while True:
         try:
             line = input(f"{C_BOLD}{C_CYAN}codexbd-shell> {C_RESET}").strip()
         except (KeyboardInterrupt, EOFError):
-            print()
-            continue
+            stop_session("INTERRUPTED")
+            POLL_RUNNING = False
+            break
 
         if not line:
             continue
@@ -247,12 +248,12 @@ def custom_shell():
 
         if cmd == "link":
             generate_link()
-        elif cmd == "clear":
-            clear_session()
+        elif cmd == "stop":
+            stop_session("MANUAL STOP")
         elif cmd == "status":
             print(f"  HOST_BASE  : {RENDER_BASE_URL}")
-            print(f"  SESSION_ID : {ACTIVE_SID if ACTIVE_SID else 'NONE'}")
-            print(f"  LINK       : {ACTIVE_URL if ACTIVE_URL else 'CLEARED / NOT GENERATED'}")
+            print(f"  SESSION_ID : {ACTIVE_SID if ACTIVE_SID else 'STOPPED / NONE'}")
+            print(f"  LINK       : {ACTIVE_URL if ACTIVE_URL else 'INACTIVE'}")
             print(f"  TOKEN      : {'SET' if BOT_TOKEN else 'UNSET'}")
             print(f"  CHAT_ID    : {CHAT_ID if CHAT_ID else 'UNSET'}")
         elif cmd == "token":
@@ -272,8 +273,9 @@ def custom_shell():
         elif cmd == "cls":
             banner()
         elif cmd == "exit":
+            stop_session("EXITED TOOL")
             POLL_RUNNING = False
-            print(f"{C_CYAN}[EXIT] Leaving CodeEx BD Shell.{C_RESET}")
+            print(f"{C_CYAN}[EXIT] Leaving CodeEx BD Shell. Old link disabled.{C_RESET}")
             break
         else:
             print(f"{C_AMBER}[?] Unknown command: {line}{C_RESET}")
