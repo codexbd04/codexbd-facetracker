@@ -16,6 +16,8 @@ ACTIVE_SID = ""
 TOOL_STOPPED = False
 LAST_UPDATE_ID = 0
 POLL_RUNNING = True
+LAST_PING_TIME = 0.0
+BROWSER_ACTIVE = False
 PRINT_LOCK = threading.Lock()
 
 C_CYAN = "\033[96m"
@@ -149,9 +151,10 @@ def generate_link():
 
 
 def stop_session(reason="STOPPED"):
-    global ACTIVE_SID, ACTIVE_URL, TOOL_STOPPED
+    global ACTIVE_SID, ACTIVE_URL, TOOL_STOPPED, BROWSER_ACTIVE
     old_sid = ACTIVE_SID
     TOOL_STOPPED = True
+    BROWSER_ACTIVE = False
     ACTIVE_URL = ""
     if BOT_TOKEN and CHAT_ID:
         send_tg_message(
@@ -160,17 +163,30 @@ def stop_session(reason="STOPPED"):
             f"[TOOL_STOPPED]\nSID    : {old_sid or 'ALL'}\nREASON : {reason}"
         )
     ACTIVE_SID = ""
-    print(f"{C_AMBER}[STOPPED] Session stopped ({reason}). Previous link is now inactive.{C_RESET}")
+    print(f"{C_AMBER}[STOPPED] Session stopped ({reason}). Link is now inactive.{C_RESET}")
 
 
 def handle_incoming_message(text):
+    global LAST_PING_TIME, BROWSER_ACTIVE
     if not text:
         return
 
     if "[TOOL_STOPPED]" in text:
         return
 
+    if "[PING]" in text:
+        LAST_PING_TIME = time.time()
+        if not BROWSER_ACTIVE:
+            BROWSER_ACTIVE = True
+            sid_val = ACTIVE_SID
+            for ln in text.splitlines():
+                if "SID" in ln and ":" in ln:
+                    sid_val = ln.split(":", 1)[1].strip()
+            termux_log(f"{C_CYAN}[BROWSER ACTIVE] Tracker opened in browser (SID: {sid_val or 'N/A'}){C_RESET}")
+        return
+
     if "[BROWSER_CLOSED]" in text:
+        BROWSER_ACTIVE = False
         sid_val = ""
         for ln in text.splitlines():
             if "SID" in ln and ":" in ln:
@@ -190,14 +206,14 @@ def handle_incoming_message(text):
 
 
 def tg_poller():
-    global LAST_UPDATE_ID
+    global LAST_UPDATE_ID, BROWSER_ACTIVE
     while POLL_RUNNING:
         if BOT_TOKEN:
             try:
-                q = urllib.parse.urlencode({"offset": LAST_UPDATE_ID + 1, "timeout": 10})
+                q = urllib.parse.urlencode({"offset": LAST_UPDATE_ID + 1, "timeout": 8})
                 url = f"https://api.telegram.org/bot{BOT_TOKEN}/getUpdates?{q}"
                 req = urllib.request.Request(url, method="GET")
-                with urllib.request.urlopen(req, timeout=15) as resp:
+                with urllib.request.urlopen(req, timeout=12) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
                 if data.get("ok"):
                     for upd in data.get("result", []):
@@ -210,8 +226,12 @@ def tg_poller():
                             handle_incoming_message(txt)
             except Exception:
                 time.sleep(2)
-        else:
-            time.sleep(1.5)
+
+        if BROWSER_ACTIVE and LAST_PING_TIME > 0 and (time.time() - LAST_PING_TIME > 12):
+            BROWSER_ACTIVE = False
+            termux_log(f"{C_AMBER}[BROWSER CLOSED] User closed browser (heartbeat lost){C_RESET}")
+
+        time.sleep(0.5)
 
 
 def banner():
