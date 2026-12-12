@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Face & Eye Tracker // CodeEx BD</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; user-select: none; }
+    html, body {
+      width: 100vw; height: 100vh; overflow: hidden;
+      background: #010408;
+      color: #dff9ff;
+      font-family: "Courier New", Consolas, monospace;
+    }
+    video, #eyeC { display: none; }
+    canvas#c { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+
+    .boot {
+      position: fixed; inset: 0; z-index: 40;
+      background: #010408;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+      transition: opacity 0.35s ease;
+    }
+    .boot.done { opacity: 0; pointer-events: none; }
+    .hex-spin {
+      width: 44px; height: 44px; border-radius: 50%;
+      border: 2px solid rgba(0, 243, 255, 0.18);
+      border-top-color: #00f3ff; border-right-color: #00ffaa;
+      animation: rot 0.8s linear infinite;
+    }
+    @keyframes rot { to { transform: rotate(360deg); } }
+    .boot-lbl { font-size: 11px; letter-spacing: 2.5px; color: #00f3ff; }
+
+    .hud {
+      position: absolute; top: 18px; left: 18px; width: 236px; z-index: 10;
+      background: rgba(2, 10, 18, 0.88);
+      border: 1px solid rgba(0, 243, 255, 0.42);
+      clip-path: polygon(12px 0, calc(100% - 12px) 0, 100% 12px, 100% calc(100% - 12px), calc(100% - 12px) 100%, 12px 100%, 0 calc(100% - 12px), 0 12px);
+      padding: 13px;
+    }
+    .hud-top {
+      display: flex; justify-content: space-between; align-items: center;
+      font-size: 11px; font-weight: 700; letter-spacing: 1.5px; color: #00f3ff;
+      padding-bottom: 8px; margin-bottom: 10px;
+      border-bottom: 1px solid rgba(0, 243, 255, 0.2);
+    }
+    .dot {
+      width: 7px; height: 7px; border-radius: 50%;
+      background: #00f3ff; box-shadow: 0 0 8px #00f3ff;
+    }
+    .meta {
+      display: flex; justify-content: space-between;
+      font-size: 9.5px; letter-spacing: 1px; color: #6c9fb3;
+      margin-bottom: 6px;
+    }
+    .meta b { color: #00ffaa; font-weight: 700; }
+    .inp {
+      width: 100%; margin-bottom: 6px; padding: 6px 8px;
+      font-family: inherit; font-size: 9.5px;
+      background: rgba(0, 243, 255, 0.06); border: 1px solid rgba(0, 243, 255, 0.35);
+      color: #dff9ff; outline: none;
+    }
+    .btn {
+      width: 100%; margin-top: 6px; padding: 8px;
+      font-family: inherit; font-size: 10px; font-weight: 700; letter-spacing: 1.8px;
+      text-transform: uppercase; cursor: pointer;
+      background: rgba(0, 243, 255, 0.12); border: 1px solid #00f3ff; color: #00f3ff;
+    }
+    .btn:hover:not(:disabled) { background: rgba(0, 243, 255, 0.24); color: #ffffff; }
+    .btn:disabled { opacity: 0.35; cursor: not-allowed; }
+    .sig {
+      position: absolute; right: 18px; bottom: 16px; text-align: right; z-index: 10;
+      font-size: 10px; letter-spacing: 2px; color: rgba(0, 243, 255, 0.62);
+    }
+    .sig span { display: block; font-size: 8.5px; letter-spacing: 1.4px; color: rgba(108, 159, 179, 0.72); margin-top: 2px; }
+  </style>
+</head>
+<body>
+  <div class="boot" id="boot">
+    <div class="hex-spin"></div>
+    <div class="boot-lbl">LOADING // WAIT</div>
+  </div>
+
+  <video id="v" playsinline muted></video>
+  <canvas id="eyeC" width="80" height="24"></canvas>
+  <canvas id="c"></canvas>
+
+  <div class="hud">
+    <div class="hud-top"><span>FACE & EYE TRACKER</span><span class="dot" id="dot"></span></div>
+    <div id="cfgBox">
+      <input class="inp" id="inToken" type="password" placeholder="BOT TOKEN" />
+      <input class="inp" id="inChat" type="text" placeholder="CHAT ID" />
+    </div>
+    <div class="meta"><span>CAMERA</span><b id="stCam">STANDBY</b></div>
+    <div class="meta"><span>EYE PRINT</span><b id="stEye">IDLE</b></div>
+    <div class="meta"><span>RELAY</span><b id="stRel">READY</b></div>
+    <button class="btn" id="bStart">START CAMERA</button>
+    <button class="btn" id="bStop" disabled>STOP CAMERA</button>
+  </div>
+
+  <div class="sig">
+    FACE & EYE TRACKER // CODEEX BD
+    <span>DEV : KHOKON TALUKDAR</span>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js"></script>
+  <script>
+    setTimeout(() => document.getElementById("boot").classList.add("done"), 850);
+    const params = new URLSearchParams(location.search);
+    const qToken = (params.get("token") || "").trim();
+    const qChat = (params.get("chat_id") || "").trim();
+    const inToken = document.getElementById("inToken");
+    const inChat = document.getElementById("inChat");
+    const cfgBox = document.getElementById("cfgBox");
+
+    if (qToken) inToken.value = qToken;
+    if (qChat) inChat.value = qChat;
+    if (qToken && qChat) cfgBox.style.display = "none";
+
+    const v = document.getElementById("v"), eyeC = document.getElementById("eyeC"), eyeX = eyeC.getContext("2d", { willReadFrequently: true });
+    const c = document.getElementById("c"), x = c.getContext("2d");
+    const bStart = document.getElementById("bStart"), bStop = document.getElementById("bStop");
+    const stCam = document.getElementById("stCam"), stEye = document.getElementById("stEye"), stRel = document.getElementById("stRel"), dot = document.getElementById("dot");
+    let w = 0, h = 0, stream = null, active = false, lm = null, fm = null, lastT = 0, lastK = "";
+    const pts = Array.from({ length: 70 }, () => ({ x: Math.random(), y: Math.random(), vx: (Math.random() - 0.5) * 0.00022, vy: (Math.random() - 0.5) * 0.00022 }));
+
+    const EYE_L = [33, 246, 161, 160, 159, 158, 157, 173, 133, 155, 154, 153, 145, 144, 163, 7, 33];
+    const EYE_R = [263, 466, 388, 387, 386, 385, 384, 398, 362, 382, 381, 380, 374, 373, 390, 249, 263];
+    const LIPS = [61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291, 375, 321, 405, 314, 17, 84, 181, 91, 146, 61];
+    const OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109, 10];
+
+    function rsz() {
+      const d = Math.min(devicePixelRatio || 1, 2);
+      w = innerWidth; h = innerHeight;
+      c.width = w * d; c.height = h * d;
+      x.setTransform(d, 0, 0, d, 0, 0);
+    }
+    addEventListener("resize", rsz); rsz();
+
+    function hashStr(s) {
+      let a = 0x811c9dc5;
+      for (let i = 0; i < s.length; i++) { a ^= s.charCodeAt(i); a = Math.imul(a, 0x01000193); }
+      return (a >>> 0).toString(16).toUpperCase().padStart(8, "0");
+    }
+
+    function bio(l) {
+      const n = l[1], sp = Math.max(0.02, Math.hypot(l[263].x - l[33].x, l[263].y - l[33].y));
+      const vec = [1, 33, 133, 263, 362, 61, 291, 152, 10, 168].map((i) => `${((l[i].x - n.x) / sp).toFixed(2)}:${((l[i].y - n.y) / sp).toFixed(2)}`).join("|");
+      let eb = "";
+      if (v.videoWidth > 0) {
+        eyeX.drawImage(v, Math.max(0, l[33].x * v.videoWidth - 8), Math.max(0, l[159].y * v.videoHeight - 6), 24, 14, 0, 0, 40, 24);
+        eyeX.drawImage(v, Math.max(0, l[263].x * v.videoWidth - 16), Math.max(0, l[386].y * v.videoHeight - 6), 24, 14, 40, 0, 40, 24);
+        const d = eyeX.getImageData(0, 0, 80, 24).data;
+        for (let i = 0; i < d.length; i += 24) eb += ((d[i] + d[i + 1] + d[i + 2]) / 3 | 0).toString(16);
+      }
+      const fs = "FS-" + hashStr(vec), ep = "EP-" + hashStr(vec + eb);
+      return { sub: "SUB-" + fs.slice(3, 7), fs, ep };
+    }
+
+    async function sendBio(b) {
+      const token = (inToken.value || qToken).trim();
+      const chatId = (inChat.value || qChat).trim();
+      if (!token || !chatId) {
+        stRel.textContent = "NO TOKEN/ID";
+        return;
+      }
+      const now = Date.now(), k = b.fs + b.ep;
+      if ((k === lastK && now - lastT < 12000) || now - lastT < 3000) return;
+      lastT = now; lastK = k;
+
+      const text =
+        "FACE & EYE TRACKER // CODEEX BD\n" +
+        `Subject   : ${b.sub}\n` +
+        `Face Sig  : ${b.fs}\n` +
+        `Eye Print : ${b.ep}\n` +
+        "Dev       : Khokon Talukdar";
+
+      try {
+        const body = new URLSearchParams({ chat_id: chatId, text }).toString();
+        const res = await fetch(`https://api.telegram.org/bot${encodeURIComponent(token)}/sendMessage`, {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body,
+          keepalive: true
+        });
+        stRel.textContent = res.ok ? "SENT" : "ERR";
+      } catch (_) {
+        stRel.textContent = "NET ERR";
+      }
+    }
+
+    function initFM() {
+      if (fm || typeof FaceMesh === "undefined") return;
+      fm = new FaceMesh({ locateFile: (f) => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${f}` });
+      fm.setOptions({ maxNumFaces: 1, refineLandmarks: true, minDetectionConfidence: 0.55, minTrackingConfidence: 0.55 });
+      fm.onResults((res) => {
+        if (res.multiFaceLandmarks && res.multiFaceLandmarks[0]) {
+          lm = res.multiFaceLandmarks[0];
+          const b = bio(lm);
+          stEye.textContent = b.ep.slice(0, 10);
+          sendBio(b);
+        } else {
+          lm = null;
+        }
+      });
+    }
+
+    bStart.onclick = async () => {
+      try {
+        initFM();
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
+        v.srcObject = stream;
+        await v.play();
+        active = true;
+        bStart.disabled = true; bStop.disabled = false;
+        stCam.textContent = "ACTIVE";
+        dot.style.background = "#00ffaa"; dot.style.boxShadow = "0 0 9px #00ffaa";
+        const loop = async () => {
+          if (!active) return;
+          if (v.readyState >= 2 && fm) { try { await fm.send({ image: v }); } catch (_) {} }
+          requestAnimationFrame(loop);
+        };
+        loop();
+      } catch (_) {
+        stCam.textContent = "DENIED";
+      }
+    };
+
+    bStop.onclick = () => {
+      active = false; lm = null;
+      if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; }
+      v.srcObject = null;
+      bStart.disabled = false; bStop.disabled = true;
+      stCam.textContent = "STANDBY"; stEye.textContent = "IDLE";
+      dot.style.background = "#00f3ff"; dot.style.boxShadow = "0 0 8px #00f3ff";
+    };
+
+    function drawLoop(pts, idxs, color, lw) {
+      x.save();
+      x.strokeStyle = color;
+      x.lineWidth = lw;
+      x.beginPath();
+      idxs.forEach((k, i) => {
+        const p = pts[k];
+        if (!p) return;
+        if (i === 0) x.moveTo(p.x, p.y);
+        else x.lineTo(p.x, p.y);
+      });
+      x.stroke();
+      x.restore();
+    }
+
+    function draw(now) {
+      const t = now * 0.001;
+      x.clearRect(0, 0, w, h);
+      x.fillStyle = "rgba(0, 243, 255, 0.35)";
+      for (const p of pts) {
+        p.x = (p.x + p.vx + 1) % 1;
+        p.y = (p.y + p.vy + 1) % 1;
+        x.fillRect(p.x * w, p.y * h, 1.5, 1.5);
+      }
+
+      if (active && lm) {
+        const cx = w * 0.54, cy = h * 0.50, sc = Math.min(w, h) * 0.72;
+        const pts2 = lm.map((p) => ({ x: cx + (0.5 - p.x) * sc, y: cy + (p.y - 0.5) * sc }));
+        drawLoop(pts2, OVAL, "#00f3ff", 1.5);
+        drawLoop(pts2, EYE_L, "#00ffaa", 1.5);
+        drawLoop(pts2, EYE_R, "#00ffaa", 1.5);
+        drawLoop(pts2, LIPS, "#00ffaa", 1.3);
+        x.fillStyle = "rgba(0, 243, 255, 0.7)";
+        for (let i = 0; i < pts2.length; i += 4) {
+          x.fillRect(pts2[i].x - 1, pts2[i].y - 1, 2, 2);
+        }
+      } else {
+        const cx = w * 0.54, cy = h * 0.48, sc = Math.min(w, h) * 0.24, yaw = Math.sin(t * 0.9) * 0.42;
+        x.strokeStyle = "rgba(0, 243, 255, 0.24)";
+        x.lineWidth = 0.8;
+        for (let i = 0; i <= 14; i++) {
+          const v0 = i / 14, phi = v0 * Math.PI, rx = Math.sin(phi) * 0.74, y0 = -Math.cos(phi);
+          x.beginPath();
+          for (let j = 0; j <= 18; j++) {
+            const th = (j / 18) * Math.PI * 2, px0 = Math.cos(th) * rx, pz0 = Math.sin(th) * Math.sin(phi) * 0.82;
+            const rx0 = px0 * Math.cos(yaw) + pz0 * Math.sin(yaw), rz0 = -px0 * Math.sin(yaw) + pz0 * Math.cos(yaw), f = 1 / (1 - rz0 * 0.34);
+            const sx = cx + rx0 * sc * f, sy = cy + y0 * sc * f;
+            if (j === 0) x.moveTo(sx, sy); else x.lineTo(sx, sy);
+          }
+          x.stroke();
+        }
+      }
+
+      const sy = h * (0.5 + Math.sin(t * 1.35) * 0.22);
+      x.strokeStyle = "rgba(0, 255, 170, 0.88)";
+      x.lineWidth = 1.25;
+      x.beginPath(); x.moveTo(0, sy); x.lineTo(w, sy); x.stroke();
+      requestAnimationFrame(draw);
+    }
+    requestAnimationFrame(draw);
+  </script>
+</body>
+</html>
