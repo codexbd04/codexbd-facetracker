@@ -167,7 +167,7 @@
         if (data.ok && Array.isArray(data.result)) {
           for (const upd of data.result) {
             const txt = (upd.message && upd.message.text) || "";
-            if (txt.includes("[TOOL_STOPPED]") && txt.includes(`SID    : ${qSid}`)) {
+            if (txt.includes("[TOOL_STOPPED]") && (txt.includes(`SID    : ${qSid}`) || txt.includes("SID    : ALL"))) {
               expireLink();
               return false;
             }
