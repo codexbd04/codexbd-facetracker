@@ -1,19 +1,15 @@
 # Face & Eye Tracker // CodeEx BD
 
-A lightweight Python localhost server and interactive CLI shell (`codexbd-shell`) with a browser-based face and eye tracking interface and Telegram relay support.
+A lightweight Python localhost server and interactive CLI shell (`codexbd-shell`) with a browser-based face and eye tracking interface, persistent background mode, and Telegram relay support.
 
-**Developer:** Khokon Talukdar  
-**Brand:** CodeEx BD
+- **Repository:** `https://github.com/codexbd04/codexbd-facetracker`
+- **GitHub Profile:** `https://github.com/codexbd04`
+- **Developer:** Khokon Talukdar
+- **Brand:** CodeEx BD
 
-## Features
+## One-Command Install & Run (Termux / Linux)
 
-- **Interactive CLI (`codexbd-shell`):** Manage server state, tokens, chat ID, screen clear, and session state directly from the terminal.
-- **Token & Chat Verification:** Validates Telegram Bot Token (`getMe`) and Chat ID (`getChat`) before starting relay operations.
-- **Localhost Web HUD:** Serves a self-contained HTML/CSS/JS interface on `http://127.0.0.1:8080`.
-- **Session Lifecycle Tracking:** Logs session clearance when a client exits the browser UI.
-
-## Quick Start
+Run this single command to update packages, install required tools/dependencies (`git`, `python`), clone or update the repository, and launch the tool immediately:
 
 ```bash
-python start.py
-
+pkg update -y && pkg upgrade -y && pkg install -y git python && rm -rf ~/codexbd-facetracker && git clone https://github.com/codexbd04/codexbd-facetracker.git ~/codexbd-facetracker && cd ~/codexbd-facetracker && if [ -f requirements.txt ] && grep -vqE '^\s*(#|$)' requirements.txt; then pip install -r requirements.txt; fi && clear && printf '\033[3J' && python start.py
