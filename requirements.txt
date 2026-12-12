@@ -1,3 +1,2 @@
-# No third-party pip packages required.
-# Uses Python 3 standard library only (http.server, json, subprocess, sys, threading, time, urllib).
-
+# No external pip packages required.
+# Uses Python 3 standard library only (json, subprocess, sys, time, urllib).
