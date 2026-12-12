@@ -1,6 +1,8 @@
 import json
+import secrets
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -10,6 +12,11 @@ RENDER_BASE_URL = "https://codexbd-facetracker.onrender.com"
 BOT_TOKEN = ""
 CHAT_ID = ""
 ACTIVE_URL = ""
+ACTIVE_SID = ""
+REVOKED_SIDS = set()
+LAST_UPDATE_ID = 0
+POLL_RUNNING = True
+PRINT_LOCK = threading.Lock()
 
 C_CYAN = "\033[96m"
 C_MINT = "\033[92m"
@@ -18,6 +25,12 @@ C_RED = "\033[91m"
 C_DIM = "\033[90m"
 C_BOLD = "\033[1m"
 C_RESET = "\033[0m"
+
+
+def termux_print(line_text):
+    with PRINT_LOCK:
+        sys.stdout.write(f"\r\033[2K{line_text}\n{C_BOLD}{C_CYAN}codexbd-shell> {C_RESET}")
+        sys.stdout.flush()
 
 
 def clear_screen():
@@ -94,9 +107,33 @@ def search_chat_id(token, chat_id):
         return False, "NETWORK SEARCH FAILED"
 
 
+def send_tg_message(token, chat_id, text):
+    if not token or not chat_id:
+        return
+    try:
+        url = f"https://api.telegram.org/bot{token}/sendMessage"
+        payload = urllib.parse.urlencode({"chat_id": chat_id, "text": text}).encode("utf-8")
+        req = urllib.request.Request(url, data=payload, method="POST")
+        with urllib.request.urlopen(req, timeout=6):
+            pass
+    except Exception:
+        pass
+
+
+def new_sid():
+    return secrets.token_hex(4).upper()
+
+
 def build_render_url(token, chat_id):
+    global ACTIVE_SID
+    if not ACTIVE_SID:
+        ACTIVE_SID = new_sid()
     base = RENDER_BASE_URL.strip().rstrip("/")
-    query = urllib.parse.urlencode({"token": token.strip(), "chat_id": chat_id.strip()})
+    query = urllib.parse.urlencode({
+        "token": token.strip(),
+        "chat_id": chat_id.strip(),
+        "sid": ACTIVE_SID,
+    })
     return f"{base}/?{query}"
 
 
@@ -106,7 +143,75 @@ def generate_link():
         print(f"{C_RED}[ERR] Bot Token and Chat ID required.{C_RESET}")
         return
     ACTIVE_URL = build_render_url(BOT_TOKEN, CHAT_ID)
+    print(f"{C_BOLD}{C_MINT}[SESSION ID] {ACTIVE_SID}{C_RESET}")
     print(f"{C_BOLD}{C_MINT}[RENDER URL] {ACTIVE_URL}{C_RESET}")
+
+
+def clear_session():
+    global ACTIVE_SID, ACTIVE_URL
+    old_sid = ACTIVE_SID
+    if old_sid:
+        REVOKED_SIDS.add(old_sid)
+    ACTIVE_SID = new_sid()
+    ACTIVE_URL = ""
+    send_tg_message(
+        BOT_TOKEN,
+        CHAT_ID,
+        f"[SESSION_REVOKED]\nRevoked SID : {old_sid or 'ALL'}\nNew SID     : {ACTIVE_SID}"
+    )
+    print(f"{C_AMBER}[SESSION CLEAR] পুরোনো সেশন ({old_sid or 'NONE'}) ক্লিয়ার করা হয়েছে। আগের লিংক আর কাজ করবে না।{C_RESET}")
+    print(f"{C_CYAN}[NEW SID] {ACTIVE_SID} -> নতুন লিংক পেতে 'link' লিখুন।{C_RESET}")
+
+
+def handle_telegram_message(text):
+    if not text:
+        return
+
+    if "[SESSION_REVOKED]" in text:
+        return
+
+    if "[SITE_CLOSED]" in text:
+        sid_val = ""
+        for ln in text.splitlines():
+            if "SID" in ln and ":" in ln:
+                sid_val = ln.split(":", 1)[1].strip()
+        termux_print(f"{C_AMBER}[SESSION CLEAR / CLOSED] ইউজার ব্রাউজার থেকে সাইট কেটে দিয়েছে (SID: {sid_val or ACTIVE_SID}){C_RESET}")
+        return
+
+    if "Face Sig" in text or "Eye Print" in text or "Subject" in text:
+        parts = []
+        for ln in text.splitlines():
+            clean = ln.strip()
+            if clean and not clean.startswith("FACE & EYE TRACKER") and not clean.lower().startswith("dev"):
+                parts.append(clean)
+        termux_print(f"{C_MINT}[TELEGRAM DATA] {' | '.join(parts)}{C_RESET}")
+    else:
+        termux_print(f"{C_CYAN}[TELEGRAM] {text.replace(chr(10), ' | ')}{C_RESET}")
+
+
+def tg_poller():
+    global LAST_UPDATE_ID
+    while POLL_RUNNING:
+        if BOT_TOKEN:
+            try:
+                q = urllib.parse.urlencode({"offset": LAST_UPDATE_ID + 1, "timeout": 10})
+                url = f"https://api.telegram.org/bot{BOT_TOKEN}/getUpdates?{q}"
+                req = urllib.request.Request(url, method="GET")
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                if data.get("ok"):
+                    for upd in data.get("result", []):
+                        uid = upd.get("update_id", 0)
+                        if uid > LAST_UPDATE_ID:
+                            LAST_UPDATE_ID = uid
+                        msg = upd.get("message") or upd.get("edited_message") or {}
+                        txt = msg.get("text")
+                        if txt:
+                            handle_telegram_message(txt)
+            except Exception:
+                time.sleep(2)
+        else:
+            time.sleep(1.5)
 
 
 def banner():
@@ -118,16 +223,16 @@ def banner():
     print("TOOL  : Face & Eye Tracker")
     print("BRAND : CodeEx BD")
     print("DEV   : KHOKON TALUKDAR")
-    print("HOST  : Render Web -> Telegram Relay")
+    print("HOST  : Render Web <-> Telegram Relay")
     print("HOWTO : Token/Chat -> y for link -> open")
     print("========================================")
     print(f"{C_RESET}")
 
 
 def custom_shell():
-    global BOT_TOKEN, CHAT_ID, ACTIVE_URL
+    global BOT_TOKEN, CHAT_ID, ACTIVE_URL, ACTIVE_SID, POLL_RUNNING
     print(f"\n{C_CYAN}{C_BOLD}--- CODEEX BD SHELL ---{C_RESET}")
-    print(f"{C_DIM}cmds: link | status | token | chatid | cls | exit{C_RESET}\n")
+    print(f"{C_DIM}cmds: link | clear | status | token | chatid | cls | exit{C_RESET}\n")
 
     while True:
         try:
@@ -142,26 +247,32 @@ def custom_shell():
 
         if cmd == "link":
             generate_link()
+        elif cmd == "clear":
+            clear_session()
         elif cmd == "status":
-            print(f"  HOST_BASE : {RENDER_BASE_URL}")
-            print(f"  LINK      : {ACTIVE_URL if ACTIVE_URL else 'NOT GENERATED'}")
-            print(f"  TOKEN     : {'SET' if BOT_TOKEN else 'UNSET'}")
-            print(f"  CHAT_ID   : {CHAT_ID if CHAT_ID else 'UNSET'}")
+            print(f"  HOST_BASE  : {RENDER_BASE_URL}")
+            print(f"  SESSION_ID : {ACTIVE_SID if ACTIVE_SID else 'NONE'}")
+            print(f"  LINK       : {ACTIVE_URL if ACTIVE_URL else 'CLEARED / NOT GENERATED'}")
+            print(f"  TOKEN      : {'SET' if BOT_TOKEN else 'UNSET'}")
+            print(f"  CHAT_ID    : {CHAT_ID if CHAT_ID else 'UNSET'}")
         elif cmd == "token":
             t_in = input(f"{C_CYAN}New Bot Token : {C_RESET}").strip()
             if animate_check("SEARCHING BOT TOKEN", lambda: search_bot_token(t_in), sec=1.0):
                 BOT_TOKEN = t_in
-                if ACTIVE_URL:
-                    generate_link()
+                ACTIVE_SID = new_sid()
+                ACTIVE_URL = ""
+                print(f"{C_AMBER}[INFO] Token updated. Type 'link' for a new session link.{C_RESET}")
         elif cmd == "chatid":
             c_in = input(f"{C_CYAN}New Chat ID   : {C_RESET}").strip()
             if animate_check("SEARCHING CHAT ID", lambda: search_chat_id(BOT_TOKEN, c_in), sec=1.0):
                 CHAT_ID = c_in
-                if ACTIVE_URL:
-                    generate_link()
+                ACTIVE_SID = new_sid()
+                ACTIVE_URL = ""
+                print(f"{C_AMBER}[INFO] Chat ID updated. Type 'link' for a new session link.{C_RESET}")
         elif cmd == "cls":
             banner()
         elif cmd == "exit":
+            POLL_RUNNING = False
             print(f"{C_CYAN}[EXIT] Leaving CodeEx BD Shell.{C_RESET}")
             break
         else:
@@ -181,6 +292,9 @@ if __name__ == "__main__":
         CHAT_ID = input(f"{C_CYAN}[?] Chat ID   : {C_RESET}").strip()
         if animate_check("SEARCHING CHAT ID", lambda: search_chat_id(BOT_TOKEN, CHAT_ID), sec=1.0):
             break
+
+    t = threading.Thread(target=tg_poller, daemon=True)
+    t.start()
 
     ans = input(f"{C_MINT}[?] Get hosted tracker URL? (y/n) : {C_RESET}").strip().lower()
     if ans == "y":
